@@ -13,6 +13,7 @@ import {
   DEFAULT_CERT_FIELDS, CERT_FIELD_KEYS, CERT_FIELD_LABELS,
   CERT_TEMPLATE_KEYS, CERT_TEMPLATE_LABELS, normalizeCertTemplates, winnerKeyOf,
   CERT_FONT, safeFileName, autoLayoutFromUrl, stripTitle, safeAlign,
+  renderCertCanvas, loadCertImage,
 } from "../../lib/certificate.js"
 
 const FONT = CERT_FONT
@@ -1088,23 +1089,42 @@ function SaveBtn({ onClick, busy, full, children }) {
 }
 
 // ── รูปเทมเพลต + ข้อความตัวอย่างที่ลากวางได้ ─────────────────────────
-// แสดงข้อความจริงตามขนาด/สี/น้ำหนัก/การจัดชิด ไม่ใช่แค่ป้ายชื่อฟิลด์
-// จะได้เห็นว่า "หัวข้อความ" เริ่มตรงไหน — สำคัญตอนตั้งชิดซ้ายให้ทุกคอร์สเริ่มจุดเดียวกัน
+// วาดด้วย renderCertCanvas ตัวเดียวกับใบจริง — สิ่งที่เห็นตรงนี้คือใบจริงทุกพิกเซล
+// (รวมถึงย่อฟอนต์เมื่อเกินกรอบและตัดหลายบรรทัด ซึ่งของเดิมจำลองด้วย CSS ไม่ได้)
+// ปุ่มลากเป็นกล่องใสวางทับตามกรอบข้อความที่ตัววาดคืนมา
 function LayoutCanvas({ templateUrl, fields, sample, onMove }) {
   const boxRef = useRef(null)
+  const canvasRef = useRef(null)
   const [dragKey, setDragKey] = useState(null)
-  const [boxW, setBoxW] = useState(0)
+  const [bgImg, setBgImg] = useState(null)
+  const [boxes, setBoxes] = useState({})
 
-  // ต้องรู้ความกว้างจริงของกล่อง เพื่อสเกลขนาดฟอนต์ให้ตรงกับใบจริง (size อิงฐานกว้าง 1000px)
+  // โหลดรูปเทมเพลตครั้งเดียวต่อ 1 url — ระหว่างลากจะได้ไม่ต้องโหลดใหม่ทุกเฟรม
   useEffect(() => {
-    const el = boxRef.current
-    if (!el) return
-    const sync = () => setBoxW(el.clientWidth)
-    sync()
-    const ro = new ResizeObserver(sync)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
+    let alive = true
+    setBgImg(null)
+    ;(async () => {
+      try {
+        await document.fonts?.ready          // กันวาดด้วยฟอนต์ fallback
+        const im = await loadCertImage(templateUrl)
+        if (alive) setBgImg(im)
+      } catch { /* รูปเสีย — ปล่อยว่างไว้ */ }
+    })()
+    return () => { alive = false }
+  }, [templateUrl])
+
+  // วาดใหม่ทุกครั้งที่ตำแหน่ง/ข้อความตัวอย่างเปลี่ยน
+  // (ผูกกับค่าข้อความตรง ๆ ไม่ใช่ตัว object — prop sample สร้างใหม่ทุกครั้งที่หน้าแม่ render)
+  const sampleName = sample?.name || ""
+  const sampleCourse = sample?.course || ""
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!bgImg || !el) return
+    const { boxes: b } = renderCertCanvas(
+      bgImg, { full_name: sampleName, course_title: sampleCourse }, fields, FONT, el,
+    )
+    setBoxes(b)
+  }, [bgImg, fields, sampleName, sampleCourse])
 
   function pointToPercent(e) {
     const box = boxRef.current?.getBoundingClientRect()
@@ -1133,31 +1153,18 @@ function LayoutCanvas({ templateUrl, fields, sample, onMove }) {
   return (
     <div ref={boxRef} className="relative select-none rounded-xl overflow-hidden border border-slate-200 bg-slate-50 touch-none"
       onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
-      <img src={templateUrl} alt="template" className="block w-full pointer-events-none" draggable={false} />
+      <canvas ref={canvasRef} className="block w-full pointer-events-none" />
+      {!bgImg && <div className="absolute inset-0 grid place-items-center text-xs text-slate-400">กำลังโหลดรูปเทมเพลต…</div>}
       {CERT_FIELD_KEYS.map((k) => {
-        const cfg = fields[k]
-        const align = safeAlign(cfg.align)
-        // size อิงฐานรูปกว้าง 1000px → สเกลตามความกว้างจริงของกล่อง preview
-        const fontPx = boxW ? (cfg.size || 28) * (boxW / 1000) : 0
+        const b = boxes[k]
+        if (!b) return null
         return (
           <div key={k} onPointerDown={(e) => onPointerDown(e, k)}
             title={`ลากเพื่อย้าย ${CERT_FIELD_LABELS[k]}`}
-            style={{
-              left: `${cfg.x}%`, top: `${cfg.y}%`,
-              // จุดยึดตามการจัดชิด — ชิดซ้ายข้อความเริ่มที่ x, ชิดขวาจบที่ x
-              transform: `translate(${align === "left" ? "0" : align === "right" ? "-100%" : "-50%"}, -50%)`,
-              color: cfg.color,
-              fontFamily: FONT,
-              fontSize: fontPx ? `${fontPx}px` : undefined,
-              fontWeight: cfg.weight === "bold" ? 700 : 400,
-              lineHeight: 1.15,
-              visibility: fontPx ? "visible" : "hidden",   // กันกระพริบตอนยังไม่รู้ความกว้าง
-            }}
-            className={`absolute cursor-grab active:cursor-grabbing whitespace-nowrap
+            style={{ left: `${b.left}%`, top: `${b.top}%`, width: `${b.width}%`, height: `${b.height}%` }}
+            className={`absolute cursor-grab active:cursor-grabbing
               outline-dashed outline-1 outline-offset-2
-              ${dragKey === k ? "outline-[#F15A24] z-20" : "outline-slate-400/50 hover:outline-[#F15A24] z-10"}`}>
-            {sample?.[k] || CERT_FIELD_LABELS[k]}
-          </div>
+              ${dragKey === k ? "outline-[#F15A24] z-20" : "outline-slate-400/50 hover:outline-[#F15A24] z-10"}`} />
         )
       })}
 

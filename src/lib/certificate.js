@@ -93,7 +93,7 @@ export function normalizeCertTemplates(raw, legacyUrl = "", legacyFields = null)
 }
 
 // โหลดรูปเป็น Image element (รอโหลดเสร็จ)
-function loadImage(url) {
+export function loadCertImage(url) {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.crossOrigin = "anonymous"
@@ -152,10 +152,13 @@ function wrapLines(ctx, text, maxPx) {
   return out.length ? out : [""]
 }
 
-// วาดข้อความ 1 ใบลงบน canvas (คืน canvas)
+// วาดข้อความ 1 ใบลงบน canvas
 // recipient = { full_name, course_title, award, theme_name }
-function renderCanvas(bgImg, recipient, fields, fontFamily) {
-  const canvas = document.createElement("canvas")
+// คืน { canvas, boxes } — boxes = กรอบข้อความจริงหลังย่อ/ตัดบรรทัดแล้ว (หน่วย % ของใบ)
+// ตัวแก้ตำแหน่งเอา boxes ไปวางปุ่มลาก จะได้ลากตรงกับที่ตาเห็นบนใบจริง
+export function renderCertCanvas(bgImg, recipient, fields, fontFamily = CERT_FONT, target = null) {
+  // target = วาดลง canvas ที่ส่งมาเลย (ตัวแก้ตำแหน่งใช้ตอนลาก จะได้ไม่จองหน่วยความจำใหม่ทุกเฟรม)
+  const canvas = target || document.createElement("canvas")
   canvas.width = bgImg.naturalWidth
   canvas.height = bgImg.naturalHeight
   const ctx = canvas.getContext("2d")
@@ -163,8 +166,10 @@ function renderCanvas(bgImg, recipient, fields, fontFamily) {
 
   const scale = canvas.width / 1000   // สเกลฟอนต์ตามความกว้างรูป (size อิง 1000px ฐาน)
 
-  const draw = (text, cfg) => {
-    if (!text || !cfg) return
+  const boxes = {}
+
+  const draw = (key, text, cfg) => {
+    if (!cfg) return
     const align = safeAlign(cfg.align)
     const px = (cfg.x / 100) * canvas.width
     const py = (cfg.y / 100) * canvas.height
@@ -193,13 +198,23 @@ function renderCanvas(bgImg, recipient, fields, fontFamily) {
     ctx.fillStyle = cfg.color || "#1e3a5f"
     ctx.textAlign = align
     ctx.textBaseline = "middle"
-    lines.forEach((line, i) => ctx.fillText(line, px, startY + i * lineH))
+    if (text) lines.forEach((line, i) => ctx.fillText(line, px, startY + i * lineH))
+
+    // กรอบที่ข้อความกินจริง — ว่างก็ยังคืนกรอบเล็ก ๆ ตรงจุด x,y ไว้ให้ลากได้
+    const wPx = text ? Math.max(...lines.map((l) => ctx.measureText(l).width)) : size * 2
+    const leftPx = align === "left" ? px : align === "right" ? px - wPx : px - wPx / 2
+    boxes[key] = {
+      left:   (leftPx / canvas.width) * 100,
+      top:    ((startY - lineH / 2) / canvas.height) * 100,
+      width:  (wPx / canvas.width) * 100,
+      height: ((lines.length * lineH) / canvas.height) * 100,
+    }
   }
 
-  draw(stripTitle(recipient.full_name), fields.name)
-  draw(recipient.course_title, fields.course)
+  draw("name", stripTitle(recipient.full_name), fields.name)
+  draw("course", recipient.course_title, fields.course)
 
-  return canvas
+  return { canvas, boxes }
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -297,7 +312,7 @@ export function autoLayoutFields(bgImg) {
 // โหลดรูปจาก URL แล้ววิเคราะห์ตำแหน่งให้ (ใช้จากหน้าแอดมิน)
 export async function autoLayoutFromUrl(templateUrl) {
   if (!templateUrl) throw new Error("ยังไม่มีรูปเทมเพลตให้วิเคราะห์")
-  const img = await loadImage(templateUrl)
+  const img = await loadCertImage(templateUrl)
   return autoLayoutFields(img)
 }
 
@@ -314,7 +329,7 @@ export async function generateCertificatePDF({
   const jsPDF = await loadJsPDF()
   const imgCache = new Map()
   const getImg = async (url) => {
-    if (!imgCache.has(url)) imgCache.set(url, await loadImage(url))
+    if (!imgCache.has(url)) imgCache.set(url, await loadCertImage(url))
     return imgCache.get(url)
   }
 
@@ -333,7 +348,7 @@ export async function generateCertificatePDF({
     if (!doc) doc = new jsPDF({ orientation, unit: "px", format: [w, h], compress: true })
     else doc.addPage([w, h], orientation)
 
-    const canvas = renderCanvas(img, r, normalizeCertFields(t.fields), fontFamily)
+    const { canvas } = renderCertCanvas(img, r, normalizeCertFields(t.fields), fontFamily)
     doc.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, w, h)
     onProgress?.(i + 1, recipients.length)
     // คืน main thread ให้ UI อัปเดตได้ระหว่างทำใบเยอะๆ
@@ -348,8 +363,8 @@ export async function previewCertificate({
 }) {
   if (!templateUrl) throw new Error("ยังไม่ได้ตั้งรูปพื้นหลังของเทมเพลตนี้")
   await waitFonts()
-  const bgImg = await loadImage(templateUrl)
-  const canvas = renderCanvas(bgImg, recipient, normalizeCertFields(fields), fontFamily)
+  const bgImg = await loadCertImage(templateUrl)
+  const { canvas } = renderCertCanvas(bgImg, recipient, normalizeCertFields(fields), fontFamily)
   return canvas.toDataURL("image/jpeg", 0.9)
 }
 
