@@ -195,14 +195,23 @@ export function renderCertCanvas(bgImg, recipient, fields, fontFamily = CERT_FON
     const lineH = size * 1.25
     const startY = py - ((lines.length - 1) * lineH) / 2
 
+    // ขอบซ้ายของบรรทัด = จุดยึด x แปลงตามการจัดชิด (คิดเอง ไม่พึ่ง ctx.textAlign)
+    // ctx.textAlign รับแค่ 3 ค่าและเงียบเมื่อค่าไม่ถูก — ถ้าพึ่งมัน ตัวอักษรจะหลุดจากกรอบที่คำนวณไว้
+    // คิดเองแล้ววาดชิดซ้ายเสมอ → ที่วาดกับกรอบที่คืนออกไปเป็นค่าเดียวกันแน่นอน
+    const leftOf = (w) => (align === "left" ? px : align === "right" ? px - w : px - w / 2)
+
     ctx.fillStyle = cfg.color || "#1e3a5f"
-    ctx.textAlign = align
+    ctx.textAlign = "left"
     ctx.textBaseline = "middle"
-    if (text) lines.forEach((line, i) => ctx.fillText(line, px, startY + i * lineH))
+    if (text) {
+      lines.forEach((line, i) => {
+        ctx.fillText(line, leftOf(ctx.measureText(line).width), startY + i * lineH)
+      })
+    }
 
     // กรอบที่ข้อความกินจริง — ว่างก็ยังคืนกรอบเล็ก ๆ ตรงจุด x,y ไว้ให้ลากได้
     const wPx = text ? Math.max(...lines.map((l) => ctx.measureText(l).width)) : size * 2
-    const leftPx = align === "left" ? px : align === "right" ? px - wPx : px - wPx / 2
+    const leftPx = leftOf(wPx)
     boxes[key] = {
       left:   (leftPx / canvas.width) * 100,
       top:    ((startY - lineH / 2) / canvas.height) * 100,
