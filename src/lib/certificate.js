@@ -60,11 +60,21 @@ export const CERT_FIELD_LABELS = {
   course: "ชื่อคอร์ส",
 }
 
+// ค่า align ที่ยอมรับ — canvas รับแค่ 3 คำนี้ ถ้าใส่คำอื่นมันเงียบ ๆ แล้ววาดชิดซ้ายแทน
+// (ตัวแก้ตำแหน่งกับ <select> มองค่าแปลก ๆ เป็น "กึ่งกลาง" → หน้าจอบอกกลาง แต่ใบจริงไม่กลาง)
+const CERT_ALIGNS = ["left", "center", "right"]
+export function safeAlign(v) {
+  return CERT_ALIGNS.includes(v) ? v : "center"
+}
+
 // เติมค่าที่ขาดจาก default — กัน cert_fields เก่าใน DB ที่ยังไม่มี theme/maxWidth
+// พร้อมล้างค่า align ที่ใช้ไม่ได้ทิ้ง เพื่อให้ตัวแก้ตำแหน่งกับใบจริงเห็นค่าเดียวกันเสมอ
 export function normalizeCertFields(fields) {
   const out = {}
   for (const k of CERT_FIELD_KEYS) {
-    out[k] = { ...DEFAULT_CERT_FIELDS[k], ...(fields?.[k] || {}) }
+    const cfg = { ...DEFAULT_CERT_FIELDS[k], ...(fields?.[k] || {}) }
+    cfg.align = safeAlign(cfg.align)
+    out[k] = cfg
   }
   return out
 }
@@ -155,11 +165,14 @@ function renderCanvas(bgImg, recipient, fields, fontFamily) {
 
   const draw = (text, cfg) => {
     if (!text || !cfg) return
-    const align = cfg.align || "center"
+    const align = safeAlign(cfg.align)
     const px = (cfg.x / 100) * canvas.width
     const py = (cfg.y / 100) * canvas.height
-    // ชิดซ้าย/ขวา — กรอบกว้างสุดคือระยะจาก x ไปถึงขอบใบด้านนั้น หรือ maxWidth แล้วแต่อันไหนน้อยกว่า
-    const roomPx = align === "left" ? canvas.width - px : align === "right" ? px : canvas.width
+    // กรอบกว้างสุด = ระยะจาก x ไปถึงขอบใบ หรือ maxWidth แล้วแต่อันไหนน้อยกว่า
+    // กึ่งกลาง — ข้อความบานออกสองข้าง จึงได้แค่ 2 เท่าของด้านที่แคบกว่า (ไม่งั้นล้นขอบตอน x เยื้องไปข้างใดข้างหนึ่ง)
+    const roomPx = align === "left" ? canvas.width - px
+      : align === "right" ? px
+      : 2 * Math.min(px, canvas.width - px)
     const maxPx = Math.min(((cfg.maxWidth ?? 80) / 100) * canvas.width, roomPx)
     const weight = cfg.weight === "bold" ? "bold " : ""
     const baseSize = (cfg.size || 28) * scale

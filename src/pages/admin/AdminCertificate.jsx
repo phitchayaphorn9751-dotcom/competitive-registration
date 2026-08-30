@@ -12,7 +12,7 @@ import {
   generateCertificatePDF, previewCertificate,
   DEFAULT_CERT_FIELDS, CERT_FIELD_KEYS, CERT_FIELD_LABELS,
   CERT_TEMPLATE_KEYS, CERT_TEMPLATE_LABELS, normalizeCertTemplates, winnerKeyOf,
-  CERT_FONT, safeFileName, autoLayoutFromUrl, stripTitle,
+  CERT_FONT, safeFileName, autoLayoutFromUrl, stripTitle, safeAlign,
 } from "../../lib/certificate.js"
 
 const FONT = CERT_FONT
@@ -1136,7 +1136,7 @@ function LayoutCanvas({ templateUrl, fields, sample, onMove }) {
       <img src={templateUrl} alt="template" className="block w-full pointer-events-none" draggable={false} />
       {CERT_FIELD_KEYS.map((k) => {
         const cfg = fields[k]
-        const align = cfg.align || "center"
+        const align = safeAlign(cfg.align)
         // size อิงฐานรูปกว้าง 1000px → สเกลตามความกว้างจริงของกล่อง preview
         const fontPx = boxW ? (cfg.size || 28) * (boxW / 1000) : 0
         return (
@@ -1164,7 +1164,7 @@ function LayoutCanvas({ templateUrl, fields, sample, onMove }) {
       {/* เส้นบอกจุดยึด + กรอบความกว้างสูงสุด — ขึ้นตอนลาก */}
       {dragKey && (() => {
         const f = fields[dragKey]
-        const al = f.align || "center"
+        const al = safeAlign(f.align)
         const mw = f.maxWidth ?? 80
         const left = al === "left" ? f.x : al === "right" ? f.x - mw : f.x - mw / 2
         return (
@@ -1219,7 +1219,7 @@ function FieldControls({ fieldKey, cfg, onChange }) {
         <label className="block">
           {/* จุด X หมายถึงอะไร ขึ้นกับการจัดชิด — ชิดซ้ายใช้ต่อท้ายข้อความที่มีในเทมเพลต */}
           <span className="text-[10px] font-bold text-slate-400 block mb-0.5">จัดชิด</span>
-          <select value={cfg.align || "center"} onChange={(e) => onChange({ align: e.target.value })}
+          <select value={safeAlign(cfg.align)} onChange={(e) => onChange({ align: e.target.value })}
             className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs outline-none focus:border-[#F15A24] bg-white">
             <option value="center">กึ่งกลาง</option>
             <option value="left">ชิดซ้าย</option>
